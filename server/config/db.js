@@ -47,11 +47,24 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS attendance_logs (
   id SERIAL PRIMARY KEY,
+  student_id VARCHAR(100),
   student_name VARCHAR(255) NOT NULL,
   date DATE NOT NULL,
   time VARCHAR(50) NOT NULL,
   status VARCHAR(50) DEFAULT 'Present',
+  source VARCHAR(50) DEFAULT 'web',
   photo_url TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE attendance_logs ADD COLUMN IF NOT EXISTS student_id VARCHAR(100);
+ALTER TABLE attendance_logs ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'web';
+
+CREATE TABLE IF NOT EXISTS kiosk_embeddings (
+  id SERIAL PRIMARY KEY,
+  student_id VARCHAR(100) NOT NULL,
+  embedding JSONB NOT NULL,
+  model_name VARCHAR(64) DEFAULT 'buffalo_l',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 `;

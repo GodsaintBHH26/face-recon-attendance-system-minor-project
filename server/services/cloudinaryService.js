@@ -30,7 +30,7 @@ async function uploadStudentPhoto(base64DataUrl, studentName) {
   const localFilePath = path.join(DATASET_DIR, localFileName);
 
   // 1. Always save a copy in local dataset/ for offline/fast InsightFace access
-  const rawBase64 = base64DataUrl.replace(/^data:image\/\w+;base64,/, '');
+  const rawBase64 = base64DataUrl.replace(/^data:image\/[^;]+;base64,/i, '');
   fs.writeFileSync(localFilePath, rawBase64, 'base64');
 
   // 2. Upload to Cloudinary if credentials are set
@@ -39,8 +39,10 @@ async function uploadStudentPhoto(base64DataUrl, studentName) {
       const folderName = process.env.CLOUDINARY_FOLDER || 'face_attendance_system';
       const result = await cloudinary.uploader.upload(base64DataUrl, {
         folder: folderName,
+        asset_folder: folderName,
         public_id: safeName,
         overwrite: true,
+        invalidate: true,
         resource_type: 'image'
       });
       return {
