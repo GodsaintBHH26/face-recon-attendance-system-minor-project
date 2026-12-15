@@ -1,14 +1,21 @@
 import cv2
 import queue
 import time
+import threading
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+from PIL import Image, ImageTk
 
 from recognizer import Recognizer
 from detect_face import DetectFace
 from camera import Camera
 from attendance_log import AttendanceLog
-from recognizer import Recognizer
 from facedb import FaceDB
+from db_sync import sync_csv
 
+
+# ---------------------------------------------- Instances -----------------------------------------------------
 
 db=FaceDB("./data/embeddings.npz")
 recognizer=Recognizer(db, threshold=0.45, margin=0.05, confirm=3, cooldown=10.0)
@@ -16,45 +23,102 @@ log=AttendanceLog("./data/attendance.csv")
 
 cam=Camera(1)
 detector=DetectFace(db, recognizer)
-detector.set_mode("recognizer")
 
-status, status_util="", 0.0
+frames = cam.frames()
+sync_q=queue.Queue()
 
-def show_status(text, seconds=3.0):
-    global status, status_util
-    status, status_util = text, time.time() + seconds
+# --------------------------------------------- Functions --------------------------------------------------------
 
-try:
-    for frame in cam.frames():
-        face=detector.detect(frame)
-        while True:
-            try:
-                event = detector.events.get_nowait()
-            except queue.Empty:
-                break
-            if event[0] == "match":
-                sid = event[1]
-                show_status(f"Marked present: {sid}" if log.mark(sid) 
-                    else f"{sid}: Already marked today!")
-            elif event[0]=="enrolled":
-                show_status(f"Enrolled {event[1]} {event[2]} samples")
+def mode_change():
+    detector.set_mode(mode_var.get())
 
-        if time.time() < status_util:
-            cv2.putText(frame, status, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-                
-        cv2.imshow("Kiosk", face)
-        key=cv2.waitKey(1) & 0xFF
-        if key == ord("q"):
-            break
-        elif key== ord("r"):
-            detector.set_mode("recognize")
-        elif key== ord("d"):
-            detector.set_mode("detect")
-        elif key== ord("e"):
-            sid = input("Student ID to enroll: ").strip()
-            if sid:
-                detector.start_enrollment(sid, needed=12)
-finally:
+def run_sync():
+    syn
+
+def start_enroll():
+    sid=sid_var.get().strip()
+    name=name_var.get().strip()
+    dept=dept_var.get().strip()
+    if not (sid and name and dept):
+        messagebox.showwarning("Enroll", "Enter a student ID, name & department first.")
+        return
+    detector.start_enrollment(student_id=sid, name=name, department=dept, needed=12)
+    status_var.set(f"Enrolling {sid}... look at the camera")
+
+def show(frame):
+    rgb=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    photo=ImageTk.PhotoImage(Image.fromarray(rgb))
+    video_label.configure(image=photo)
+    video_label.image=photo
+
+def tick():
+    root.after(15, tick)
+    frame=next(frames)
+    frame=detector.detect(frame)
+    process_event()
+    show(frame)
+    
+def on_close():
     detector.stop()
     cam.release()
-    cv2.destroyAllWindows()
+    root.destroy()
+
+def process_event():
+    while True:
+        try:
+            event = detector.events.get_nowait()
+        except queue.Empty:
+            break
+        if event[0] == "match":
+            sid = event[1]
+            meta=db.get_meta(sid)
+            who=meta["name"] or event[1]
+            status_var.set(f"Marked present: {who}" if log.mark(sid, meta["name"], meta["department"]) 
+                else f"{who}: Already marked today!")
+        elif event[0]=="enrolled":
+            who=event[4] or event[1]
+            status_var.set(f"Enrolled {who}: {event[2]} samples")
+            sid_var.set("")
+            name_var.set("")
+            dept_var.set("")
+        elif event[0]== "enroll samples":
+            status_var.set(f"Enrolling {event[4]} ({event[1]}): {event[2]}/{event[3]}")
+            
+# ---------------------------------------------- UI section -----------------------------------------------------
+root=tk.Tk()
+root.title("kiosk")
+
+mode_var=tk.StringVar(value="detect")
+status_var=tk.StringVar(value="Ready")
+status_label=ttk.Label(root, textvariable=status_var)
+sid_var=tk.StringVar()
+name_var=tk.StringVar()
+dept_var=tk.StringVar()
+
+video_label = ttk.Label(root)
+video_label.pack()
+frm=ttk.Frame(root, padding=10)
+frm.pack()
+status_label.pack()
+# Student ID
+ttk.Label(frm, text="Student ID").pack(anchor="w")
+ttk.Entry(frm, textvariable=sid_var).pack(fill="x")
+# Student name
+ttk.Label(frm, text="Student Name").pack(anchor="w")
+ttk.Entry(frm, textvariable=name_var).pack(fill="x")
+# Department Name
+ttk.Label(frm, text="Department").pack(anchor="w")
+ttk.Combobox(frm, textvariable=dept_var, values=["MCA", "IT", "CSE", "BCA", "ECE", "AIML", "CSDS", "CE"]).pack(fill="x")
+
+# Enrollment button
+ttk.Button(frm, text="Enroll", command=start_enroll).pack(fill="x")
+# Sync Button
+sync_btn=ttk.Button(frm, text="Sync Data", command=run_sync)
+sync_btn.pack(fill="x")
+# Video mode
+ttk.Radiobutton(frm, text="Attendence", value="recognize", variable=mode_var, command=mode_change).pack(anchor="w")
+ttk.Radiobutton(frm, text="Preview", value="detect", variable=mode_var, command=mode_change).pack(anchor="w")
+# --------------------------- Entry & Exit Point ------------------------------
+root.protocol("WM_DELETE_WINDOW", on_close)
+tick()
+root.mainloop()

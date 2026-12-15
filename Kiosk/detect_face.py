@@ -54,9 +54,15 @@ class DetectFace:
             self.mode = mode
         self.recognizer.reset()
 
-    def start_enrollment(self, student_id, needed=12):
+    def start_enrollment(self, student_id, name, department, needed=12):
         with self.lock:
-            self.enroll={"id":str(student_id), "needed":needed, "samples":[], "last":0.0}
+            self.enroll={
+                "id":str(student_id),
+                "name":name.strip(),
+                "department":department.strip(),
+                "needed":needed, 
+                "samples":[], 
+                "last":0.0}
 
     def cancel_enrollment(self):
         with self.lock:
@@ -105,7 +111,8 @@ class DetectFace:
         if confirmed is not None:
             self.events.put(("match", confirmed, score))
         if sid is not None:
-            return f"{sid} {score:.2f}", GREEN
+            label=self.db.get_meta(sid)["name"] or sid
+            return f"{label} {score:.2f}", GREEN
         return f"Unknown {score:.2f}", RED
 
     def _enroll_step(self, face, e):
@@ -114,9 +121,9 @@ class DetectFace:
             e["samples"].append(face.normed_embedding.copy())
             e["last"]=now
             n=len(e["samples"])
-            self.events.put(("enroll_sample", e["id"], n, e["needed"]))
+            self.events.put(("enroll_sample", e["id"], n, e["needed"], e["name"]))
             if n>= e["needed"]:
-                self.db.replace(e["id"], e["samples"])
+                self.db.replace(e["id"], e["samples"], name=e["name"], department=e["department"])
                 self.events.put(("enrolled", e["id"], n))
                 with self.lock:
                     self.enroll = None
