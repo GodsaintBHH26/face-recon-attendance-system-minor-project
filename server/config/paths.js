@@ -9,12 +9,19 @@ const ADMINS_FILE = path.join(DATA_DIR, 'admins.json');
 const DATASET_DIR = path.join(ROOT_DIR, 'dataset');
 const ATTENDANCE_CSV = path.join(ROOT_DIR, 'attendance_report.csv');
 const PYTHON_PATH = path.join(ROOT_DIR, '.venv', 'Scripts', 'python.exe');
-const AI_RECOGNIZE_SCRIPT = path.join(ROOT_DIR, 'ai_recognize.py');
-const AI_SYSTEM_SCRIPT = path.join(ROOT_DIR, 'attendance_system.py');
+
+// Updated Kiosk paths (from main branch)
+const KIOSK_DIR = path.join(ROOT_DIR, 'Kiosk');
+const KIOSK_DATA_DIR = path.join(KIOSK_DIR, 'data');
+const KIOSK_MAIN_SCRIPT = path.join(KIOSK_DIR, 'main.py');
+const KIOSK_CLI_SCRIPT = path.join(KIOSK_DIR, 'kiosk_cli.py');
+const KIOSK_ATTENDANCE_CSV = path.join(KIOSK_DATA_DIR, 'attendance.csv');
+const KIOSK_EMBEDDINGS_NPZ = path.join(KIOSK_DATA_DIR, 'embeddings.npz');
 
 // Ensure necessary directories exist
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(DATASET_DIR)) fs.mkdirSync(DATASET_DIR, { recursive: true });
+if (!fs.existsSync(KIOSK_DATA_DIR)) fs.mkdirSync(KIOSK_DATA_DIR, { recursive: true });
 
 // Initialize base data files if missing
 if (!fs.existsSync(USERS_FILE)) {
@@ -46,7 +53,10 @@ module.exports = {
   DATASET_DIR,
   ATTENDANCE_CSV,
   PYTHON_PATH,
-  AI_RECOGNIZE_SCRIPT,
-  AI_SYSTEM_SCRIPT
+  KIOSK_DIR,
+  KIOSK_DATA_DIR,
+  KIOSK_MAIN_SCRIPT,
+  KIOSK_CLI_SCRIPT,
+  KIOSK_ATTENDANCE_CSV,
+  KIOSK_EMBEDDINGS_NPZ
 };
-

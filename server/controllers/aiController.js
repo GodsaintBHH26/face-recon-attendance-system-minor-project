@@ -1,33 +1,20 @@
 const aiService = require('../services/aiService');
-const { appendAttendanceRecord } = require('../services/dataService');
+const { getKioskEmbeddingsFromDB } = require('../services/dataService');
 
-const recognizeFace = async (req, res, next) => {
+const recognizeFace = async (req, res) => {
   try {
     const { image } = req.body;
     if (!image) {
       return res.status(400).json({ success: false, message: 'Image base64 data required' });
     }
 
+    // Kiosk CLI runs DetectFace/Recognizer (buffalo_l) and logs directly to DB + Kiosk/data/attendance.csv
     const result = await aiService.recognizeFace(image);
-
-    // Synchronize recognized matches to Supabase / CSV with daily deduplication
-    if (result && result.results && result.results.length > 0) {
-      const now = new Date();
-      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const timeStr = now.toTimeString().split(' ')[0];
-
-      for (const item of result.results) {
-        if (item.matched && item.name && item.name !== 'Unknown') {
-          await appendAttendanceRecord(item.name, dateStr, timeStr, 'Present');
-        }
-      }
-    }
-
     res.json(result);
   } catch (err) {
     res.status(500).json({
       success: false,
-      message: 'AI recognition failed',
+      message: 'Kiosk AI recognition failed',
       error: err.message
     });
   }
@@ -35,7 +22,8 @@ const recognizeFace = async (req, res, next) => {
 
 const startLive = (req, res, next) => {
   try {
-    const result = aiService.startLiveAi();
+    const { mode, enrollStudentId, camera, autoCloseOnEnroll } = req.body || {};
+    const result = aiService.startLiveAi({ mode, enrollStudentId, camera, autoCloseOnEnroll });
     res.json(result);
   } catch (err) {
     next(err);
@@ -51,12 +39,32 @@ const stopLive = (req, res, next) => {
   }
 };
 
-const getStatus = (req, res, next) => {
+const getStatus = async (req, res, next) => {
   try {
-    const status = aiService.getAiStatus();
+    const processStatus = aiService.getAiStatus();
+    let kioskSummary = { enrolled: {}, total_enrolled: 0, db_connected: false, model: 'buffalo_l' };
+
+    try {
+      const dbEnrolled = await getKioskEmbeddingsFromDB();
+      if (dbEnrolled) {
+        kioskSummary = {
+          enrolled: dbEnrolled,
+          total_enrolled: Object.keys(dbEnrolled).length,
+          db_connected: true,
+          model: process.env.FACE_MODEL_NAME || 'buffalo_l'
+        };
+      } else {
+        kioskSummary = await aiService.getKioskCliStatus();
+      }
+    } catch (e) {}
+
     res.json({
       success: true,
-      ...status
+      ...processStatus,
+      enrolled: kioskSummary.enrolled || {},
+      totalEnrolled: kioskSummary.total_enrolled || 0,
+      kioskDbConnected: Boolean(kioskSummary.db_connected),
+      model: kioskSummary.model || 'buffalo_l'
     });
   } catch (err) {
     next(err);
@@ -69,4 +77,3 @@ module.exports = {
   stopLive,
   getStatus
 };
-

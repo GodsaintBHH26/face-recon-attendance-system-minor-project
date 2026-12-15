@@ -22,6 +22,7 @@ __pycache__/
 temp_*.jpg
 temp_*.png
 temp_*.jpeg
+*.tmp.npz
 *.log
 npm-debug.log*
 yarn-debug.log*

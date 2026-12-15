@@ -90,8 +90,12 @@ export const api = {
     return res.json();
   },
 
-  startLiveAi: async () => {
-    const res = await fetch(`${API_BASE}/ai/start-live`, { method: 'POST' });
+  startLiveAi: async (options = {}) => {
+    const res = await fetch(`${API_BASE}/ai/start-live`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options)
+    });
     return res.json();
   },
 

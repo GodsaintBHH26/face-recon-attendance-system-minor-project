@@ -1,6 +1,43 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../services/api';
 
+function resolvePhotoSrc(photoUrl) {
+  if (!photoUrl) return '';
+  if (photoUrl.startsWith('http://') || photoUrl.startsWith('https://') || photoUrl.startsWith('data:')) {
+    return photoUrl;
+  }
+  if (photoUrl.startsWith('/dataset/')) {
+    return `http://localhost:5000${photoUrl}`;
+  }
+  return photoUrl;
+}
+
+function StudentAvatar({ name, photoUrl, size = 'h-9 w-9' }) {
+  const [imgError, setImgError] = useState(false);
+  const src = resolvePhotoSrc(photoUrl);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [photoUrl]);
+
+  if (src && !imgError) {
+    return (
+      <img
+        src={src}
+        alt={name || 'Student'}
+        onError={() => setImgError(true)}
+        className={`${size} rounded-full object-cover border border-slate-200 shadow-sm shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <div className={`${size} rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-xs shrink-0`}>
+      {name ? name[0].toUpperCase() : 'U'}
+    </div>
+  );
+}
+
 export default function AdminPanel({ user, onLogout }) {
   const [currentPage, setCurrentPage] = useState('dashboard');
 
@@ -15,7 +52,19 @@ export default function AdminPanel({ user, onLogout }) {
     weekly: { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 },
     reportsCount: 0
   });
-  const [aiStatus, setAiStatus] = useState({ isRunning: false, pid: null });
+  const [aiStatus, setAiStatus] = useState({
+    isRunning: false,
+    pid: null,
+    mode: null,
+    enrollStudentId: null,
+    enrolled: {},
+    totalEnrolled: 0,
+    kioskDbConnected: false,
+    model: 'buffalo_l'
+  });
+  const [kioskActionMsg, setKioskActionMsg] = useState('');
+  const [kioskEnrollId, setKioskEnrollId] = useState('');
+  const [kioskCameraIdx, setKioskCameraIdx] = useState('');
 
   // Page titles
   const pageTitles = {
@@ -149,6 +198,9 @@ export default function AdminPanel({ user, onLogout }) {
   // ---------------- Edit Users State ----------------
   const [searchTerm, setSearchTerm] = useState('');
   const [editingUser, setEditingUser] = useState(null);
+  const [photoUpdatingId, setPhotoUpdatingId] = useState(null);
+  const editPhotoInputRef = useRef(null);
+  const photoTargetUserRef = useRef(null);
 
   const filteredUsers = users.filter(u =>
     (u.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -160,6 +212,32 @@ export default function AdminPanel({ user, onLogout }) {
     if (newName && newName.trim() && newName.trim() !== u.name) {
       api.updateUser(u.id, { name: newName.trim() }).then(() => loadData());
     }
+  };
+
+  const handleUpdatePhotoClick = (u) => {
+    photoTargetUserRef.current = u;
+    editPhotoInputRef.current?.click();
+  };
+
+  const handleEditPhotoSelected = (e) => {
+    const file = e.target.files && e.target.files[0];
+    const target = photoTargetUserRef.current;
+    if (!file || !target) return;
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      setPhotoUpdatingId(target.id);
+      try {
+        await api.updateUser(target.id, { studentPhoto: event.target.result });
+        await loadData();
+      } catch (err) {
+        console.error('Failed to update student photo:', err);
+      } finally {
+        setPhotoUpdatingId(null);
+        photoTargetUserRef.current = null;
+        if (editPhotoInputRef.current) editPhotoInputRef.current.value = '';
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleDeleteClick = (id) => {
@@ -273,18 +351,46 @@ export default function AdminPanel({ user, onLogout }) {
     reader.readAsDataURL(file);
   };
 
-  // Launch Desktop Live AI process
-  const toggleDesktopLiveAi = async () => {
-    if (aiStatus.isRunning) {
-      await api.stopLiveAi();
-      setAiStatus({ isRunning: false, pid: null });
-    } else {
-      const res = await api.startLiveAi();
+  // Launch or control Desktop Python Kiosk (Kiosk/main.py)
+  const launchKiosk = async (mode = 'recognize', enrollStudentId = null, autoCloseOnEnroll = false) => {
+    setKioskActionMsg(
+      enrollStudentId
+        ? `Launching Kiosk enrollment for ${enrollStudentId}...`
+        : `Launching Kiosk in ${mode} mode...`
+    );
+    try {
+      const res = await api.startLiveAi({
+        mode,
+        enrollStudentId: enrollStudentId || undefined,
+        camera: kioskCameraIdx !== '' ? Number(kioskCameraIdx) : undefined,
+        autoCloseOnEnroll
+      });
       if (res.success) {
-        setAiStatus({ isRunning: true, pid: res.pid });
+        setKioskActionMsg(`✓ ${res.message} (PID: ${res.pid})`);
+      } else {
+        setKioskActionMsg(`⚠ ${res.message || 'Failed to start Kiosk'}`);
       }
+      loadData();
+    } catch (err) {
+      setKioskActionMsg('⚠ Failed to connect to backend to start Kiosk.');
     }
-    loadData();
+  };
+
+  const stopKiosk = async () => {
+    try {
+      const res = await api.stopLiveAi();
+      setKioskActionMsg(res.message || 'Kiosk stopped.');
+      loadData();
+    } catch (err) {
+      setKioskActionMsg('⚠ Failed to stop Kiosk.');
+    }
+  };
+
+  const getUserKioskSamples = (u) => {
+    const enrolled = aiStatus.enrolled || {};
+    if (u.rollNo && enrolled[String(u.rollNo)]) return enrolled[String(u.rollNo)];
+    if (u.name && enrolled[u.name]) return enrolled[u.name];
+    return 0;
   };
 
   const handleManualAttendanceSubmit = async (e) => {
@@ -462,6 +568,51 @@ export default function AdminPanel({ user, onLogout }) {
                 </div>
               </div>
 
+              {/* Live Kiosk Bridge Banner */}
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <span className={`h-2.5 w-2.5 rounded-full ${aiStatus.isRunning ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`}></span>
+                    <h3 className="font-bold text-slate-900">
+                      Python Attendance Kiosk ({aiStatus.model || 'buffalo_l'})
+                    </h3>
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${aiStatus.isRunning ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                      {aiStatus.isRunning ? `Running • ${(aiStatus.mode || 'recognize').toUpperCase()}` : 'Idle'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Enrolled Faces in Kiosk DB: <strong className="text-slate-700">{aiStatus.totalEnrolled || 0}</strong> &nbsp;•&nbsp;
+                    Direct Kiosk Storage: <strong className="text-slate-700">{aiStatus.kioskDbConnected ? 'PostgreSQL + Local NPZ/CSV' : 'Local NPZ/CSV Cache'}</strong>
+                  </p>
+                  {kioskActionMsg && (
+                    <p className="mt-1 text-xs font-medium text-indigo-600">{kioskActionMsg}</p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {!aiStatus.isRunning ? (
+                    <button
+                      onClick={() => launchKiosk('recognize')}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 transition"
+                    >
+                      ▶ Launch Live Kiosk
+                    </button>
+                  ) : (
+                    <button
+                      onClick={stopKiosk}
+                      className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                      ⏹ Stop Kiosk
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setCurrentPage('take-attendance')}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Open Attendance Tools
+                  </button>
+                </div>
+              </div>
+
               {/* Quick Actions */}
               <div>
                 <h3 className="text-lg font-bold">Quick Actions</h3>
@@ -493,24 +644,40 @@ export default function AdminPanel({ user, onLogout }) {
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
                   <h3 className="font-bold">Recent Attendance Logs</h3>
-                  <span className="text-xs text-slate-400">Synced with attendance_report.csv</span>
+                  <span className="text-xs text-slate-400">Synced with DB & Kiosk/data/attendance.csv</span>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[520px] text-left text-sm">
+                  <table className="w-full min-w-[560px] text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                       <tr>
-                        <th className="px-5 py-3 font-semibold">Student Name</th>
+                        <th className="px-5 py-3 font-semibold">Student</th>
                         <th className="px-5 py-3 font-semibold">Date</th>
                         <th className="px-5 py-3 font-semibold">Time</th>
+                        <th className="px-5 py-3 font-semibold">Source</th>
                         <th className="px-5 py-3 font-semibold">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {attendanceRecords.slice(0, 5).map((rec, idx) => (
                         <tr key={idx}>
-                          <td className="px-5 py-4 font-medium text-slate-900">{rec.studentName}</td>
+                          <td className="px-5 py-4 font-medium text-slate-900">
+                            <div className="flex items-center gap-3">
+                              <StudentAvatar name={rec.studentName} photoUrl={rec.photoUrl} size="h-8 w-8" />
+                              <div>
+                                <span>{rec.studentName}</span>
+                                {rec.studentId && rec.studentId !== rec.studentName && (
+                                  <span className="ml-2 text-xs text-slate-400">({rec.studentId})</span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
                           <td className="px-5 py-4 text-slate-600">{rec.date}</td>
                           <td className="px-5 py-4 text-slate-500">{rec.time}</td>
+                          <td className="px-5 py-4">
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 uppercase">
+                              {rec.source || 'web'}
+                            </span>
+                          </td>
                           <td className="px-5 py-4">
                             <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-700">
                               {rec.status}
@@ -520,7 +687,7 @@ export default function AdminPanel({ user, onLogout }) {
                       ))}
                       {attendanceRecords.length === 0 && (
                         <tr>
-                          <td colSpan="4" className="px-5 py-8 text-center text-slate-400">
+                          <td colSpan="5" className="px-5 py-8 text-center text-slate-400">
                             No attendance records found yet.
                           </td>
                         </tr>
@@ -705,6 +872,13 @@ export default function AdminPanel({ user, onLogout }) {
               </div>
 
               <div className="overflow-x-auto">
+                <input
+                  type="file"
+                  ref={editPhotoInputRef}
+                  onChange={handleEditPhotoSelected}
+                  accept="image/*"
+                  className="hidden"
+                />
                 <table className="w-full min-w-[600px] text-left text-sm">
                   <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                     <tr>
@@ -713,26 +887,50 @@ export default function AdminPanel({ user, onLogout }) {
                       <th className="px-5 py-3">Email</th>
                       <th className="px-5 py-3">Department</th>
                       <th className="px-5 py-3">Roll No</th>
+                      <th className="px-5 py-3">Kiosk Face</th>
                       <th className="px-5 py-3">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredUsers.map((u) => (
+                    {filteredUsers.map((u) => {
+                      const samples = getUserKioskSamples(u);
+                      const enrollKey = (u.rollNo && u.rollNo.trim()) ? u.rollNo.trim() : u.name;
+                      return (
                       <tr key={u.id} className="hover:bg-slate-50">
                         <td className="px-5 py-4">
-                          {u.photoUrl && u.photoUrl.startsWith('http') ? (
-                            <img src={u.photoUrl} alt={u.name} className="h-9 w-9 rounded-full object-cover border border-slate-200 shadow-sm" />
-                          ) : (
-                            <div className="h-9 w-9 rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-xs">
-                              {u.name ? u.name[0].toUpperCase() : 'U'}
-                            </div>
-                          )}
+                          <StudentAvatar name={u.name} photoUrl={u.photoUrl} size="h-9 w-9" />
                         </td>
                         <td className="px-5 py-4 font-medium text-slate-900">{u.name}</td>
                         <td className="px-5 py-4 text-slate-600">{u.email}</td>
                         <td className="px-5 py-4 text-slate-600">{u.department}</td>
                         <td className="px-5 py-4 text-slate-600">{u.rollNo || '—'}</td>
-                        <td className="px-5 py-4 flex gap-2">
+                        <td className="px-5 py-4">
+                          {samples > 0 ? (
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                              ✓ {samples} sample{samples > 1 ? 's' : ''}
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500">
+                              Not enrolled
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4 flex flex-wrap gap-2">
+                          <button
+                            onClick={() => handleUpdatePhotoClick(u)}
+                            disabled={photoUpdatingId === u.id}
+                            className="rounded-md border border-sky-200 bg-sky-50 px-3 py-1 font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50"
+                            title="Upload a new profile photo to Cloudinary"
+                          >
+                            {photoUpdatingId === u.id ? 'Uploading...' : 'Photo'}
+                          </button>
+                          <button
+                            onClick={() => launchKiosk('recognize', enrollKey, true)}
+                            className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1 font-medium text-indigo-700 hover:bg-indigo-100"
+                            title="Open Kiosk camera for 12-sample enrollment"
+                          >
+                            Enroll Kiosk
+                          </button>
                           <button
                             onClick={() => handleEditClick(u)}
                             className="rounded-md border border-slate-300 px-3 py-1 font-medium hover:bg-slate-100 text-slate-700"
@@ -747,10 +945,10 @@ export default function AdminPanel({ user, onLogout }) {
                           </button>
                         </td>
                       </tr>
-                    ))}
+                    );})}
                     {filteredUsers.length === 0 && (
                       <tr>
-                        <td colSpan="6" className="px-5 py-8 text-center text-slate-400">
+                        <td colSpan="7" className="px-5 py-8 text-center text-slate-400">
                           No users found matching your search.
                         </td>
                       </tr>
@@ -776,15 +974,98 @@ export default function AdminPanel({ user, onLogout }) {
                 </div>
               </div>
 
+              {/* Live Python Kiosk Control Panel (Kiosk/main.py) */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-5 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h4 className="font-bold text-slate-900 flex items-center gap-2">
+                      <span className={`flex h-2.5 w-2.5 rounded-full ${aiStatus.isRunning ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`}></span>
+                      Live Python Kiosk System (Kiosk/main.py)
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Multi-threaded real-time OpenCV kiosk ({aiStatus.model || 'buffalo_l'}) directly synced with PostgreSQL &amp; Kiosk data. Enrolled IDs: <strong>{Object.keys(aiStatus.enrolled || {}).join(', ') || 'None'}</strong>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-slate-600">Camera:</label>
+                    <select
+                      value={kioskCameraIdx}
+                      onChange={(e) => setKioskCameraIdx(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                    >
+                      <option value="">Auto (0 / 1)</option>
+                      <option value="0">Camera 0 (Built-in)</option>
+                      <option value="1">Camera 1 (External)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => launchKiosk('recognize')}
+                    className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition"
+                  >
+                    ▶ Launch Kiosk (Recognize)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => launchKiosk('detect')}
+                    className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700 transition"
+                  >
+                    👁 Launch Kiosk (Detect Only)
+                  </button>
+                  {aiStatus.isRunning && (
+                    <button
+                      type="button"
+                      onClick={stopKiosk}
+                      className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                      ⏹ Stop Kiosk (PID {aiStatus.pid})
+                    </button>
+                  )}
+                </div>
+
+                {/* Live 12-Sample Kiosk Enrollment */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center bg-white p-3 rounded-lg border border-slate-200">
+                  <input
+                    type="text"
+                    placeholder="Enter Student ID / Roll No (e.g. 2582032)"
+                    value={kioskEnrollId}
+                    onChange={(e) => setKioskEnrollId(e.target.value)}
+                    list="kiosk-student-options"
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-indigo-500"
+                  />
+                  <datalist id="kiosk-student-options">
+                    {users.map(u => (
+                      <option key={u.id} value={u.rollNo || u.name}>{u.name} ({u.rollNo || 'No Roll'})</option>
+                    ))}
+                  </datalist>
+                  <button
+                    type="button"
+                    onClick={() => kioskEnrollId.trim() && launchKiosk('recognize', kioskEnrollId.trim(), true)}
+                    disabled={!kioskEnrollId.trim()}
+                    className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
+                  >
+                    📸 Enroll Face in Kiosk (12 Samples)
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between text-xs text-slate-500">
+                  <span>Kiosk keys: <strong>R</strong> Recognize &bull; <strong>D</strong> Detect &bull; <strong>E</strong> Enroll &bull; <strong>Q</strong> Quit</span>
+                  {kioskActionMsg && <span className="font-semibold text-indigo-700">{kioskActionMsg}</span>}
+                </div>
+              </div>
+
               {/* AI Webcam Recognition Pipeline */}
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-5">
                 <div className="mb-4">
                   <h4 className="font-bold text-slate-900 flex items-center gap-2">
-                    <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
-                    AI Face Recognition (Powered by ai_recognize.py)
+                    <span className="flex h-2.5 w-2.5 rounded-full bg-indigo-500"></span>
+                    Browser Camera / Photo Check (Powered by Kiosk Engine)
                   </h4>
                   <p className="text-xs text-slate-500 mt-1">
-                    Compares 512-dim facial embeddings with the student dataset on CPU and logs attendance automatically.
+                    Uses the same Kiosk FaceDB &amp; InsightFace ({aiStatus.model || 'buffalo_l'}) embeddings on CPU and logs directly to DB.
                   </p>
                 </div>
 
@@ -923,6 +1204,7 @@ export default function AdminPanel({ user, onLogout }) {
                       <tr>
                         <th className="px-4 py-2.5">Student</th>
                         <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5">Source</th>
                         <th className="px-4 py-2.5">Date</th>
                         <th className="px-4 py-2.5">Time</th>
                       </tr>
@@ -937,11 +1219,24 @@ export default function AdminPanel({ user, onLogout }) {
                         .map((rec, i) => (
                         <tr key={i}>
                           <td className="px-4 py-3 font-medium text-slate-900 capitalize">
-                            {rec.studentName}
+                            <div className="flex items-center gap-2.5">
+                              <StudentAvatar name={rec.studentName} photoUrl={rec.photoUrl} size="h-8 w-8" />
+                              <div>
+                                <span>{rec.studentName}</span>
+                                {rec.studentId && rec.studentId !== rec.studentName && (
+                                  <span className="ml-2 text-xs text-slate-400 font-normal">({rec.studentId})</span>
+                                )}
+                              </div>
+                            </div>
                           </td>
                           <td className="px-4 py-3">
                             <span className="rounded-full bg-emerald-100 text-emerald-700 px-2.5 py-0.5 text-xs font-semibold">
                               {rec.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 uppercase">
+                              {rec.source || 'web'}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-slate-600">{rec.date}</td>
@@ -954,7 +1249,7 @@ export default function AdminPanel({ user, onLogout }) {
                         return rec.date === todayStr;
                       }).length === 0 && (
                         <tr>
-                          <td colSpan="4" className="px-4 py-6 text-center text-slate-400">
+                          <td colSpan="5" className="px-4 py-6 text-center text-slate-400">
                             No attendance recorded for today yet.
                           </td>
                         </tr>

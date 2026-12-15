@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { USERS_FILE, ADMINS_FILE, DATASET_DIR, ATTENDANCE_CSV } = require('../config/paths');
+const { USERS_FILE, ADMINS_FILE, DATASET_DIR, ATTENDANCE_CSV, KIOSK_ATTENDANCE_CSV } = require('../config/paths');
 const db = require('../config/db');
 
 // ================= USERS =================
@@ -57,7 +57,7 @@ async function saveUser(user) {
            name = EXCLUDED.name,
            department = EXCLUDED.department,
            roll_no = EXCLUDED.roll_no,
-           photo_url = COALESCE(EXCLUDED.photo_url, users.photo_url),
+           photo_url = COALESCE(NULLIF(EXCLUDED.photo_url, ''), users.photo_url),
            embedding = COALESCE(EXCLUDED.embedding, users.embedding)
          RETURNING id, name, email, department, roll_no as "rollNo", photo_url as "photoUrl"`,
         [
@@ -102,8 +102,11 @@ async function updateUserRecord(id, fields) {
       if (fields.name) { updates.push(`name = $${i++}`); values.push(fields.name); }
       if (fields.email) { updates.push(`email = $${i++}`); values.push(fields.email); }
       if (fields.department) { updates.push(`department = $${i++}`); values.push(fields.department); }
-      if (fields.rollNo) { updates.push(`roll_no = $${i++}`); values.push(fields.rollNo); }
+      if (fields.rollNo !== undefined) { updates.push(`roll_no = $${i++}`); values.push(fields.rollNo); }
       if (fields.photoUrl) { updates.push(`photo_url = $${i++}`); values.push(fields.photoUrl); }
+      if (fields.embedding) { updates.push(`embedding = $${i++}`); values.push(JSON.stringify(fields.embedding)); }
+
+      if (updates.length === 0) return null;
 
       values.push(id);
       const queryStr = `UPDATE users SET ${updates.join(', ')} WHERE id = $${i} RETURNING id, name, email, department, roll_no as "rollNo", photo_url as "photoUrl"`;
@@ -181,67 +184,149 @@ async function saveAdmin(email, password) {
 
 // ================= ATTENDANCE =================
 async function getAttendanceRecords() {
+  const users = await getUsers();
+  const findUser = (sidOrName) => {
+    const key = String(sidOrName || '').trim().toLowerCase();
+    if (!key) return null;
+    return users.find(
+      u => String(u.rollNo || '').trim().toLowerCase() === key ||
+           String(u.name || '').trim().toLowerCase() === key
+    ) || null;
+  };
+  const resolveName = (sidOrName) => {
+    const m = findUser(sidOrName);
+    return m ? m.name : String(sidOrName || '').trim();
+  };
+  const resolvePhoto = (sidOrName, rowPhoto) => {
+    if (rowPhoto) return rowPhoto;
+    const m = findUser(sidOrName);
+    return (m && m.photoUrl) ? m.photoUrl : null;
+  };
+
   const dbStatus = db.getStatus();
   if (dbStatus.connected) {
     try {
       const res = await db.query(`
-        SELECT student_name as "studentName", TO_CHAR(date, 'YYYY-MM-DD') as date, time, status, photo_url as "photoUrl"
+        SELECT
+          student_id as "studentId",
+          student_name as "studentName",
+          TO_CHAR(date, 'YYYY-MM-DD') as date,
+          time,
+          status,
+          COALESCE(source, 'web') as source,
+          photo_url as "photoUrl"
         FROM attendance_logs
-        ORDER BY id DESC
+        ORDER BY date DESC, id DESC
       `);
-      return res.rows;
+      return res.rows.map(r => {
+        const key = r.studentName || r.studentId;
+        return {
+          ...r,
+          studentName: resolveName(key),
+          photoUrl: resolvePhoto(key, r.photoUrl)
+        };
+      });
     } catch (err) {
       console.error('Error fetching attendance from DB:', err.message);
     }
   }
 
-  // Fallback: local CSV
-  if (!fs.existsSync(ATTENDANCE_CSV)) return [];
-  const content = fs.readFileSync(ATTENDANCE_CSV, 'utf8');
-  const lines = content.trim().split(/\r?\n/);
-  if (lines.length <= 1) return [];
+  // Fallback: merge Kiosk/data/attendance.csv + root attendance_report.csv
+  const recordMap = new Map();
 
-  const records = [];
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const parts = line.split(',');
-    if (parts.length >= 4) {
-      records.push({
-        studentName: parts[0].replace(/^"|"$/g, '').trim(),
-        date: parts[1].replace(/^"|"$/g, '').trim(),
-        time: parts[2].replace(/^"|"$/g, '').trim(),
-        status: parts[3].replace(/^"|"$/g, '').trim()
-      });
+  if (fs.existsSync(ATTENDANCE_CSV)) {
+    const content = fs.readFileSync(ATTENDANCE_CSV, 'utf8');
+    const lines = content.trim().split(/\r?\n/);
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      const parts = line.split(',');
+      if (parts.length >= 4) {
+        const rawName = parts[0].replace(/^"|"$/g, '').trim();
+        const date = parts[1].replace(/^"|"$/g, '').trim();
+        const time = parts[2].replace(/^"|"$/g, '').trim();
+        const status = parts[3].replace(/^"|"$/g, '').trim();
+        const resolved = resolveName(rawName);
+        recordMap.set(`${resolved.toLowerCase()}|${date}`, {
+          studentId: rawName,
+          studentName: resolved,
+          photoUrl: resolvePhoto(rawName, null),
+          date,
+          time,
+          status,
+          source: 'web'
+        });
+      }
     }
   }
-  return records.reverse();
+
+  if (fs.existsSync(KIOSK_ATTENDANCE_CSV)) {
+    const content = fs.readFileSync(KIOSK_ATTENDANCE_CSV, 'utf8');
+    const lines = content.trim().split(/\r?\n/);
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      const parts = line.split(',');
+      if (parts.length >= 3) {
+        const sid = parts[0].replace(/^"|"$/g, '').trim();
+        const date = parts[1].replace(/^"|"$/g, '').trim();
+        const time = parts[2].replace(/^"|"$/g, '').trim();
+        const resolved = resolveName(sid);
+        recordMap.set(`${resolved.toLowerCase()}|${date}`, {
+          studentId: sid,
+          studentName: resolved,
+          photoUrl: resolvePhoto(sid, null),
+          date,
+          time,
+          status: 'Present',
+          source: 'kiosk'
+        });
+      }
+    }
+  }
+
+  return Array.from(recordMap.values()).sort((a, b) => {
+    const cmpDate = (b.date || '').localeCompare(a.date || '');
+    if (cmpDate !== 0) return cmpDate;
+    return (b.time || '').localeCompare(a.time || '');
+  });
 }
 
-async function appendAttendanceRecord(studentName, date, time, status = 'Present', photoUrl = null) {
+async function appendAttendanceRecord(studentName, date, time, status = 'Present', photoUrl = null, options = {}) {
   const normalizedName = studentName.replace(/_/g, ' ').replace(/^"|"$/g, '').trim();
+  const source = options.source || 'web';
+  const users = await getUsers();
+  const matchedUser = users.find(
+    u => String(u.rollNo || '').trim().toLowerCase() === normalizedName.toLowerCase() ||
+         String(u.name || '').trim().toLowerCase() === normalizedName.toLowerCase()
+  );
+  const resolvedName = matchedUser ? matchedUser.name : normalizedName;
+  const studentId = options.studentId || (matchedUser ? (matchedUser.rollNo || matchedUser.name) : normalizedName);
+
   const dbStatus = db.getStatus();
 
   // 1. PostgreSQL deduplication check
   if (dbStatus.connected) {
     try {
       const existing = await db.query(
-        'SELECT id FROM attendance_logs WHERE LOWER(TRIM(REPLACE(student_name, \'_\', \' \'))) = LOWER($1) AND date = $2',
-        [normalizedName, date]
+        `SELECT id FROM attendance_logs
+         WHERE date = $1
+           AND (LOWER(TRIM(REPLACE(student_name, '_', ' '))) = LOWER($2)
+                OR LOWER(COALESCE(student_id, '')) = LOWER($3))`,
+        [date, resolvedName, String(studentId)]
       );
 
       if (existing.rows.length > 0) {
-        // Update the existing record instead of inserting a duplicate
         await db.query(
-          'UPDATE attendance_logs SET time = $1, status = $2, photo_url = COALESCE($3, photo_url) WHERE id = $4',
-          [time, status, photoUrl, existing.rows[0].id]
+          'UPDATE attendance_logs SET time = $1, status = $2, source = $3, photo_url = COALESCE($4, photo_url) WHERE id = $5',
+          [time, status, source, photoUrl, existing.rows[0].id]
         );
-        return { isNew: false, studentName: normalizedName, date, time, status };
+        return { isNew: false, studentId, studentName: resolvedName, date, time, status, source };
       }
 
       await db.query(
-        'INSERT INTO attendance_logs (student_name, date, time, status, photo_url) VALUES ($1, $2, $3, $4, $5)',
-        [normalizedName, date, time, status, photoUrl]
+        'INSERT INTO attendance_logs (student_id, student_name, date, time, status, source, photo_url) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [studentId, resolvedName, date, time, status, source, photoUrl]
       );
     } catch (err) {
       console.error('Error inserting attendance into DB:', err.message);
@@ -264,27 +349,44 @@ async function appendAttendanceRecord(studentName, date, time, status = 'Present
       if (parts.length >= 2) {
         const rowName = parts[0].replace(/_/g, ' ').replace(/^"|"$/g, '').trim();
         const rowDate = parts[1].replace(/^"|"$/g, '').trim();
-        if (rowName.toLowerCase() === normalizedName.toLowerCase() && rowDate === date) {
+        if (rowName.toLowerCase() === resolvedName.toLowerCase() && rowDate === date) {
           foundIdx = i;
           break;
         }
       }
     }
 
-    const newLine = `"${normalizedName}","${date}","${time}","${status}"`;
+    const newLine = `"${resolvedName}","${date}","${time}","${status}"`;
     if (foundIdx !== -1) {
-      lines[foundIdx] = newLine; // Update existing entry
+      lines[foundIdx] = newLine;
     } else {
-      lines.push(newLine); // Append new entry
+      lines.push(newLine);
     }
 
     fs.writeFileSync(ATTENDANCE_CSV, lines.join('\n') + '\n', 'utf8');
-    return { isNew: foundIdx === -1, studentName: normalizedName, date, time, status };
+    return { isNew: foundIdx === -1, studentId, studentName: resolvedName, date, time, status, source };
   } catch (err) {
     console.error('Error writing to attendance CSV:', err.message);
   }
 
-  return { isNew: true, studentName: normalizedName, date, time, status };
+  return { isNew: true, studentId, studentName: resolvedName, date, time, status, source };
+}
+
+async function getKioskEmbeddingsFromDB() {
+  const dbStatus = db.getStatus();
+  if (!dbStatus.connected) return null;
+  try {
+    const res = await db.query(
+      'SELECT student_id as "studentId", COUNT(*)::int as samples FROM kiosk_embeddings GROUP BY student_id'
+    );
+    const map = {};
+    res.rows.forEach(r => {
+      map[r.studentId] = r.samples;
+    });
+    return map;
+  } catch (err) {
+    return null;
+  }
 }
 
 module.exports = {
@@ -295,5 +397,6 @@ module.exports = {
   getAdmins,
   saveAdmin,
   getAttendanceRecords,
-  appendAttendanceRecord
+  appendAttendanceRecord,
+  getKioskEmbeddingsFromDB
 };

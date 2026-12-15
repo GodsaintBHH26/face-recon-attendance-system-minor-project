@@ -1,3 +1,4 @@
+import os
 import queue
 import threading
 import time
@@ -5,21 +6,23 @@ import cv2
 from insightface.app import FaceAnalysis
 
 # BGR (BLUE, GREEN, RED)
-GREEN=(0,255, 0)
-YELLOW=(0, 200, 255)
-RED=(0, 0, 255)
-NEUTRAL=(255, 255, 0)
+GREEN = (0, 255, 0)
+YELLOW = (0, 200, 255)
+RED = (0, 0, 255)
+NEUTRAL = (255, 255, 0)
+
 
 class DetectFace:
     """
         Sent the camera instance as the input here
-        db = An instance of the database of the face embeddings to access the csv file
-        recongnizer = instance of the Recognizer class
+        db = An instance of the database of the face embeddings to access embeddings
+        recognizer = instance of the Recognizer class
     """
 
     def __init__(self, db, recognizer, min_score=0.6, every_n=0.06, min_face_width=110, det_size=(320, 320), enroll_min_score=0.7, enroll_gap=0.5):
-        self.app=FaceAnalysis(
-            name="buffalo_l",
+        model_name = os.environ.get("FACE_MODEL_NAME", "buffalo_l")
+        self.app = FaceAnalysis(
+            name=model_name,
             allowed_modules=["detection", "recognition"],
             providers=["CPUExecutionProvider"]
         )
@@ -50,8 +53,9 @@ class DetectFace:
 
 # ---------------------------- Controls section --------------------------------------------
     def set_mode(self, mode):
+        normalized = "recognize" if str(mode).lower() in ("recognize", "recognizer") else "detect"
         with self.lock:
-            self.mode = mode
+            self.mode = normalized
         self.recognizer.reset()
 
     def start_enrollment(self, student_id, name, department, needed=12):
