@@ -53,6 +53,8 @@ def process_sync():
         status_var.set(f"Sync done: {payload['inserted']} new, "
             f"{payload['already_present']} already there, "
             f"{payload['invalid']} invalid.")
+    else:
+        status_var.set(f"Sync failed: {payload}")
 
 def start_enroll():
     sid=sid_var.get().strip()
