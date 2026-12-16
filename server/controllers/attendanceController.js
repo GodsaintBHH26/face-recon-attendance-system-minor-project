@@ -20,7 +20,7 @@ const markAttendance = async (req, res, next) => {
     const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const timeStr = time || now.toTimeString().split(' ')[0];
 
-    const result = await appendAttendanceRecord(studentName, dateStr, timeStr, status, photoUrl);
+    const result = await appendAttendanceRecord(studentName, dateStr, timeStr, status, photoUrl, { source: 'manual' });
 
     res.json({
       success: true,

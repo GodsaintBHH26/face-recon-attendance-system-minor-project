@@ -1,48 +1,76 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { ROOT_DIR, PYTHON_PATH, AI_RECOGNIZE_SCRIPT, AI_SYSTEM_SCRIPT } = require('../config/paths');
+const {
+  PYTHON_PATH,
+  KIOSK_DIR,
+  KIOSK_DATA_DIR,
+  KIOSK_MAIN_SCRIPT,
+  KIOSK_CLI_SCRIPT
+} = require('../config/paths');
 
 let liveAiProcess = null;
+let liveAiMeta = null;
+
+function runKioskCli(args) {
+  return new Promise((resolve, reject) => {
+    const pythonProc = spawn(PYTHON_PATH, [KIOSK_CLI_SCRIPT, ...args], {
+      cwd: KIOSK_DIR
+    });
+
+    let stdoutData = '';
+    let stderrData = '';
+
+    pythonProc.stdout.on('data', (data) => {
+      stdoutData += data.toString();
+    });
+
+    pythonProc.stderr.on('data', (data) => {
+      stderrData += data.toString();
+    });
+
+    pythonProc.on('close', (code) => {
+      if (code !== 0) {
+        return reject(new Error(stderrData || `Kiosk CLI exited with code ${code}`));
+      }
+
+      try {
+        const lines = stdoutData.trim().split(/\r?\n/);
+        const lastLine = lines[lines.length - 1];
+        resolve(JSON.parse(lastLine));
+      } catch (parseErr) {
+        reject(new Error(`Failed to parse Kiosk CLI output: ${stdoutData}`));
+      }
+    });
+
+    pythonProc.on('error', (err) => {
+      reject(err);
+    });
+  });
+}
 
 function recognizeFace(base64Image) {
   return new Promise((resolve, reject) => {
     const tempFileName = `temp_${Date.now()}_${Math.random().toString(36).substr(2, 6)}.jpg`;
-    const tempFilePath = path.join(ROOT_DIR, tempFileName);
+    const tempFilePath = path.join(KIOSK_DATA_DIR, tempFileName);
 
     try {
       const base64Data = base64Image.replace(/^data:image\/\w+;base64,/, '');
       fs.writeFileSync(tempFilePath, base64Data, 'base64');
 
-      const pythonProc = spawn(PYTHON_PATH, [AI_RECOGNIZE_SCRIPT, tempFilePath]);
-
-      let stdoutData = '';
-      let stderrData = '';
-
-      pythonProc.stdout.on('data', (data) => {
-        stdoutData += data.toString();
-      });
-
-      pythonProc.stderr.on('data', (data) => {
-        stderrData += data.toString();
-      });
-
-      pythonProc.on('close', (code) => {
-        if (fs.existsSync(tempFilePath)) {
-          try { fs.unlinkSync(tempFilePath); } catch (e) {}
-        }
-
-        if (code !== 0) {
-          return reject(new Error(stderrData || `Process exited with code ${code}`));
-        }
-
-        try {
-          const jsonOutput = JSON.parse(stdoutData.trim());
-          resolve(jsonOutput);
-        } catch (parseErr) {
-          reject(new Error(`Failed to parse AI output: ${stdoutData}`));
-        }
-      });
+      runKioskCli(['recognize', tempFilePath])
+        .then((res) => {
+          if (fs.existsSync(tempFilePath)) {
+            try { fs.unlinkSync(tempFilePath); } catch (e) {}
+          }
+          resolve(res);
+        })
+        .catch((err) => {
+          if (fs.existsSync(tempFilePath)) {
+            try { fs.unlinkSync(tempFilePath); } catch (e) {}
+          }
+          reject(err);
+        });
     } catch (err) {
       if (fs.existsSync(tempFilePath)) {
         try { fs.unlinkSync(tempFilePath); } catch (e) {}
@@ -52,53 +80,120 @@ function recognizeFace(base64Image) {
   });
 }
 
-function startLiveAi() {
+async function enrollImage(studentId, imagePath) {
+  return runKioskCli(['enroll-image', String(studentId), imagePath]);
+}
+
+async function removeFace(studentId) {
+  return runKioskCli(['remove', String(studentId)]);
+}
+
+async function getKioskCliStatus() {
+  return runKioskCli(['status']);
+}
+
+function startLiveAi(options = {}) {
+  const mode = options.mode === 'detect' ? 'detect' : 'recognize';
+  const enrollStudentId = options.enrollStudentId ? String(options.enrollStudentId).trim() : null;
+  const camera = options.camera !== undefined && options.camera !== null && options.camera !== ''
+    ? String(options.camera)
+    : null;
+  const autoCloseOnEnroll = Boolean(options.autoCloseOnEnroll);
+
+  // Stop existing kiosk if switching mode or starting enrollment
   if (liveAiProcess && !liveAiProcess.killed) {
-    return { success: true, message: 'AI Attendance process already running', pid: liveAiProcess.pid };
+    if (!enrollStudentId && liveAiMeta && liveAiMeta.mode === mode && !liveAiMeta.enrollStudentId) {
+      return {
+        success: true,
+        message: `Kiosk is already running in ${mode} mode`,
+        pid: liveAiProcess.pid,
+        ...liveAiMeta
+      };
+    }
+    stopLiveAi();
   }
 
-  liveAiProcess = spawn(PYTHON_PATH, [AI_SYSTEM_SCRIPT], {
-    cwd: ROOT_DIR,
+  const args = [KIOSK_MAIN_SCRIPT, '--mode', mode];
+  if (enrollStudentId) {
+    args.push('--enroll', enrollStudentId);
+    if (autoCloseOnEnroll) {
+      args.push('--auto-close-on-enroll');
+    }
+  }
+  if (camera !== null) {
+    args.push('--camera', camera);
+  }
+
+  const proc = spawn(PYTHON_PATH, args, {
+    cwd: KIOSK_DIR,
     stdio: 'ignore',
     detached: true
   });
 
-  liveAiProcess.unref();
+  liveAiProcess = proc;
+  liveAiMeta = {
+    mode,
+    enrollStudentId,
+    startedAt: new Date().toISOString()
+  };
+
+  proc.on('exit', () => {
+    if (liveAiProcess === proc) {
+      liveAiProcess = null;
+      liveAiMeta = null;
+    }
+  });
+
+  proc.unref();
 
   return {
     success: true,
-    message: 'Live AI Attendance system started successfully',
-    pid: liveAiProcess.pid
+    message: enrollStudentId
+      ? `Kiosk launched in enrollment mode for ${enrollStudentId}`
+      : `Kiosk launched in ${mode} mode`,
+    pid: proc.pid,
+    ...liveAiMeta
   };
 }
 
 function stopLiveAi() {
   if (!liveAiProcess || liveAiProcess.killed) {
-    return { success: true, message: 'AI Attendance process is not running' };
+    liveAiProcess = null;
+    liveAiMeta = null;
+    return { success: true, message: 'Kiosk is not running' };
   }
 
+  const pid = liveAiProcess.pid;
   try {
-    process.kill(liveAiProcess.pid);
-    liveAiProcess = null;
-    return { success: true, message: 'Live AI Attendance system stopped' };
+    process.kill(pid);
   } catch (err) {
+    // Ignore if already exited
+  } finally {
     liveAiProcess = null;
-    return { success: true, message: 'Process terminated' };
+    liveAiMeta = null;
   }
+
+  return { success: true, message: 'Kiosk stopped successfully', pid };
 }
 
 function getAiStatus() {
   const isRunning = Boolean(liveAiProcess && !liveAiProcess.killed);
   return {
     isRunning,
-    pid: isRunning ? liveAiProcess.pid : null
+    pid: isRunning ? liveAiProcess.pid : null,
+    mode: isRunning && liveAiMeta ? liveAiMeta.mode : null,
+    enrollStudentId: isRunning && liveAiMeta ? liveAiMeta.enrollStudentId : null,
+    startedAt: isRunning && liveAiMeta ? liveAiMeta.startedAt : null,
+    engine: 'Kiosk (buffalo_l)'
   };
 }
 
 module.exports = {
   recognizeFace,
+  enrollImage,
+  removeFace,
+  getKioskCliStatus,
   startLiveAi,
   stopLiveAi,
   getAiStatus
 };
-
