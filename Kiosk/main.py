@@ -33,7 +33,26 @@ def mode_change():
     detector.set_mode(mode_var.get())
 
 def run_sync():
-    syn
+    sync_btn.state(["disabled"]);
+    status_var.set("Syncing...");
+
+    def work():
+        try:
+            sync_q.put(("ok", sync_csv()))
+        except Exception as e:
+            sync_q.put(("err", e))
+    threading.Thread(target=work, daemon=True).start()
+
+def process_sync():
+    try:
+        kind, payload=sync_q.get_nowait()
+    except queue.Empty:
+        return
+    sync_btn.state(["!disabled"])
+    if kind == "ok":
+        status_var.set(f"Sync done: {payload['inserted']} new, "
+            f"{payload['already_present']} already there, "
+            f"{payload['invalid']} invalid.")
 
 def start_enroll():
     sid=sid_var.get().strip()
@@ -56,6 +75,7 @@ def tick():
     frame=next(frames)
     frame=detector.detect(frame)
     process_event()
+    process_sync()
     show(frame)
     
 def on_close():
@@ -108,7 +128,7 @@ ttk.Label(frm, text="Student Name").pack(anchor="w")
 ttk.Entry(frm, textvariable=name_var).pack(fill="x")
 # Department Name
 ttk.Label(frm, text="Department").pack(anchor="w")
-ttk.Combobox(frm, textvariable=dept_var, values=["MCA", "IT", "CSE", "BCA", "ECE", "AIML", "CSDS", "CE"]).pack(fill="x")
+ttk.Combobox(frm, textvariable=dept_var, state="readonly", values=["MCA", "IT", "CSE", "BCA", "ECE", "AIML", "CSDS", "CE"]).pack(fill="x")
 
 # Enrollment button
 ttk.Button(frm, text="Enroll", command=start_enroll).pack(fill="x")
@@ -116,7 +136,7 @@ ttk.Button(frm, text="Enroll", command=start_enroll).pack(fill="x")
 sync_btn=ttk.Button(frm, text="Sync Data", command=run_sync)
 sync_btn.pack(fill="x")
 # Video mode
-ttk.Radiobutton(frm, text="Attendence", value="recognize", variable=mode_var, command=mode_change).pack(anchor="w")
+ttk.Radiobutton(frm, text="Attendance", value="recognize", variable=mode_var, command=mode_change).pack(anchor="w")
 ttk.Radiobutton(frm, text="Preview", value="detect", variable=mode_var, command=mode_change).pack(anchor="w")
 # --------------------------- Entry & Exit Point ------------------------------
 root.protocol("WM_DELETE_WINDOW", on_close)

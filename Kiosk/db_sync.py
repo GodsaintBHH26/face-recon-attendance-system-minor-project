@@ -31,7 +31,7 @@ def read_rows(csv_path):
 def sync_csv(csv_path=DEFAULT_CSV, db_url=None):
     db_url = db_url or os.getenv("DATABASE_URL")
     if not db_url:
-        raise RuntimeError("DATABASE_URL not set (chech your .env file)")
+        raise RuntimeError("DATABASE_URL not set (check your .env file)")
     if not os.path.exists(csv_path):
         raise FileNotFoundError(f"CSV not found: {csv_path}")
 
@@ -45,7 +45,7 @@ def sync_csv(csv_path=DEFAULT_CSV, db_url=None):
             inserted = execute_values(cur,
                """
                INSERT INTO Attendance (student_id, date, time)
-               VALUE %s
+               VALUES %s
                ON CONFLICT (student_id, date) DO NOTHING
                RETURNING student_id
                """,
@@ -56,7 +56,7 @@ def sync_csv(csv_path=DEFAULT_CSV, db_url=None):
         conn.close()
 
     return {
-        "inserted":inserted,
+        "inserted":len(inserted),
         "already_present": len(rows)-len(inserted),
         "invalid":invalid,
     }
@@ -73,8 +73,8 @@ def main():
         sys.exit(1)
 
     print(
-        f"Done, New: {result['inserted']}"
-        f"already in database: {result['already_present']}"
+        f"Done, New: {result['inserted']}, "
+        f"already in database: {result['already_present']}, "
         f"invalid rows skipped: {result['invalid']}"
     )
 
