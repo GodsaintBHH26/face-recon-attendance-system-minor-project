@@ -258,11 +258,21 @@ async function getAttendanceRecords() {
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
-      const parts = line.split(',');
-      if (parts.length >= 3) {
-        const sid = parts[0].replace(/^"|"$/g, '').trim();
-        const date = parts[1].replace(/^"|"$/g, '').trim();
-        const time = parts[2].replace(/^"|"$/g, '').trim();
+      const parts = line.split(',').map(p => p.replace(/^"|"$/g, '').trim());
+      if (parts.length >= 5) {
+        const [sid, csvName, , date, time] = parts;
+        const resolved = csvName || resolveName(sid);
+        recordMap.set(`${resolved.toLowerCase()}|${date}`, {
+          studentId: sid,
+          studentName: resolved,
+          photoUrl: resolvePhoto(sid, null) || resolvePhoto(resolved, null),
+          date,
+          time,
+          status: 'Present',
+          source: 'kiosk'
+        });
+      } else if (parts.length >= 3) {
+        const [sid, date, time] = parts;
         const resolved = resolveName(sid);
         recordMap.set(`${resolved.toLowerCase()}|${date}`, {
           studentId: sid,

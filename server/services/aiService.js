@@ -89,7 +89,31 @@ async function removeFace(studentId) {
 }
 
 async function getKioskCliStatus() {
-  return runKioskCli(['status']);
+  if (fs.existsSync(KIOSK_CLI_SCRIPT)) {
+    return runKioskCli(['status']);
+  }
+
+  return new Promise((resolve) => {
+    const py = [
+      'import json, os, numpy as np',
+      'p = os.path.join("data", "embeddings.npz")',
+      'enrolled = {}',
+      'if os.path.exists(p):',
+      ' d = np.load(p, allow_pickle=False)',
+      ' for sid in d["ids"]: enrolled[str(sid)] = enrolled.get(str(sid), 0) + 1',
+      'print(json.dumps({"success": True, "model": "buffalo_l", "db_connected": False, "enrolled": enrolled, "total_enrolled": len(enrolled)}))'
+    ].join('\n');
+    const proc = spawn(PYTHON_PATH, ['-c', py], { cwd: KIOSK_DIR });
+    let out = '';
+    proc.stdout.on('data', (d) => { out += d.toString(); });
+    proc.on('close', () => {
+      try {
+        resolve(JSON.parse(out.trim()));
+      } catch {
+        resolve({ success: true, model: 'buffalo_l', db_connected: false, enrolled: {}, total_enrolled: 0 });
+      }
+    });
+  });
 }
 
 function startLiveAi(options = {}) {
