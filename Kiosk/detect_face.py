@@ -1,35 +1,36 @@
-import os
 import queue
 import threading
 import time
 import cv2
 from insightface.app import FaceAnalysis
 
-# BGR (BLUE, GREEN, RED)
-GREEN = (0, 255, 0)
-YELLOW = (0, 200, 255)
-RED = (0, 0, 255)
-NEUTRAL = (255, 255, 0)
+from liveness import LivenessChecker
 
+# BGR (BLUE, GREEN, RED)
+GREEN=(0,255, 0)
+YELLOW=(0, 200, 255)
+RED=(0, 0, 255)
+NEUTRAL=(255, 255, 0)
 
 class DetectFace:
     """
         Sent the camera instance as the input here
-        db = An instance of the database of the face embeddings to access embeddings
-        recognizer = instance of the Recognizer class
+        db = An instance of the database of the face embeddings to access the csv file
+        recongnizer = instance of the Recognizer class
     """
 
-    def __init__(self, db, recognizer, min_score=0.6, every_n=0.06, min_face_width=110, det_size=(320, 320), enroll_min_score=0.7, enroll_gap=0.5):
-        model_name = os.environ.get("FACE_MODEL_NAME", "buffalo_l")
-        self.app = FaceAnalysis(
-            name=model_name,
-            allowed_modules=["detection", "recognition"],
+    def __init__(self, db, recognizer, is_marked=None, min_score=0.6, every_n=0.06, min_face_width=110, det_size=(320, 320), enroll_min_score=0.7, enroll_gap=0.5):
+        self.app=FaceAnalysis(
+            name="buffalo_l",
+            allowed_modules=["detection", "recognition", "landmark_3d_68"],
             providers=["CPUExecutionProvider"]
         )
         self.app.prepare(ctx_id=-1, det_size=det_size)
 
         self.db=db
         self.recognizer=recognizer
+        self.is_marked=is_marked or (lambda sid:False)
+        self.liveness=LivenessChecker()
         self.min_score=min_score
 
         self.cooldown=every_n           # The interval between the frames that are taken to be scanned by the model
@@ -53,20 +54,32 @@ class DetectFace:
 
 # ---------------------------- Controls section --------------------------------------------
     def set_mode(self, mode):
-        normalized = "recognize" if str(mode).lower() in ("recognize", "recognizer") else "detect"
         with self.lock:
-            self.mode = normalized
+            self.mode = mode
+        self.liveness.stop()
         self.recognizer.reset()
 
-    def start_enrollment(self, student_id, needed=12):
+    def start_enrollment(self, student_id, name, department, needed=12):
+        self.liveness.stop()
         with self.lock:
-            self.enroll={"id":str(student_id), "needed":needed, "samples":[], "last":0.0}
+            self.enroll={
+                "id":str(student_id),
+                "name":name.strip(),
+                "department":department.strip(),
+                "needed":needed, 
+                "samples":[], 
+                "last":0.0}
 
     def cancel_enrollment(self):
         with self.lock:
             self.enroll=None
 
 # ---------------------------- Worker Thread section ------------------------------------------
+
+    def _liveness_lost(self):
+        if self.liveness.lost():
+            self.recognizer.forget(self.liveness.expected_id)
+    
     def _worker(self):
             while self.running:
                 with self.lock:
@@ -84,17 +97,19 @@ class DetectFace:
 
                 text, color, bbox = "", NEUTRAL, None
                 if face is None:
+                    self._liveness_lost()
                     self.recognizer.reset()
                 else:
                     bbox=face.bbox.astype(int)
                     width=face.bbox[2] - face.bbox[0]
                     if width < self.min_face_width:
+                        self._liveness_lost()
                         self.recognizer.reset()
                         text, color = "Move closer", YELLOW
                     elif enroll is not None:
                         text, color = self._enroll_step(face, enroll)
                     elif mode == "recognize":
-                        text, color = self._recognize_step(face)
+                        text, color = self._recognize_step(face, frame)
                     else:
                         text=f"{face.det_score:.2f}"
 
@@ -104,12 +119,39 @@ class DetectFace:
                 if self.cooldown > 0:
                     time.sleep(self.cooldown)
 
-    def _recognize_step(self, face):
+    def _recognize_step(self, face, frame):
+
+        if self.liveness.active:
+            state, reason = self.liveness.update(frame, face)
+            who = self.liveness.expected_id
+            if state == "pass":
+                self.events.put(("match", who, self.liveness.score))
+                self.liveness.stop()
+                self.recognizer.reset()
+                return f"{self.db.get_meta(who)['name'] or who} verified", GREEN
+            if state == "fail":
+                self.events.put(("spoof", who, reason))
+                self.liveness.stop()
+                self.recognizer.reset()
+                self.recognizer.forget(who)
+                return "Liveness failed", RED
+            return self.liveness.prompt(), YELLOW
+        
         sid, score, confirmed = self.recognizer.update(face.normed_embedding)
+
+        if sid is not None and self.is_marked(sid):
+            if confirmed is not None:
+                self.events.put(("already", confirmed))
+            label=self.db.get_meta(sid)["name"] or sid
+            return f"{label}: already marked", GREEN
+
         if confirmed is not None:
-            self.events.put(("match", confirmed, score))
+            self.liveness.start(confirmed, face.normed_embedding, score)
+            return self.liveness.prompt(), YELLOW
+
         if sid is not None:
-            return f"{sid} {score:.2f}", GREEN
+            label=self.db.get_meta(sid)["name"] or sid
+            return f"{label} {score:.2f}", GREEN
         return f"Unknown {score:.2f}", RED
 
     def _enroll_step(self, face, e):
@@ -118,10 +160,10 @@ class DetectFace:
             e["samples"].append(face.normed_embedding.copy())
             e["last"]=now
             n=len(e["samples"])
-            self.events.put(("enroll_sample", e["id"], n, e["needed"]))
+            self.events.put(("enroll_sample", e["id"], n, e["needed"], e["name"]))
             if n>= e["needed"]:
-                self.db.replace(e["id"], e["samples"])
-                self.events.put(("enrolled", e["id"], n))
+                self.db.replace(e["id"], e["samples"], name=e["name"], department=e["department"])
+                self.events.put(("enrolled", e["id"], n, e["name"]))
                 with self.lock:
                     self.enroll = None
                 return "Enrolled", GREEN
