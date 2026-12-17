@@ -30,3 +30,8 @@ class AttendanceLog:
             csv.writer(f).writerow([student_id, name, department, now.date(), now.strftime("%H:%M:%S")])
         self.marked.add(student_id)
         return True
+
+    def is_marked(self, student_id):
+        if datetime.now().date() != self.today:
+            return False
+        return str(student_id) in self.marked

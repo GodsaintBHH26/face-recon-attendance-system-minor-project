@@ -44,3 +44,6 @@ class Recognizer:
                 self.last_confirmed[sid]=now
                 confirmed=sid
         return sid, score, confirmed
+
+    def forget(self, sid):
+        self.last_confirmed.pop(str(sid), None)

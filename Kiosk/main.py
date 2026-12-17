@@ -22,7 +22,7 @@ recognizer=Recognizer(db, threshold=0.45, margin=0.05, confirm=3, cooldown=10.0)
 log=AttendanceLog("./data/attendance.csv")
 
 cam=Camera(1)
-detector=DetectFace(db, recognizer)
+detector=DetectFace(db, recognizer, log.is_marked)
 
 frames = cam.frames()
 sync_q=queue.Queue()
@@ -97,6 +97,11 @@ def process_event():
             who=meta["name"] or event[1]
             status_var.set(f"Marked present: {who}" if log.mark(sid, meta["name"], meta["department"]) 
                 else f"{who}: Already marked today!")
+        elif event[0]=="already":
+            meta=db.get_meta(event[1])
+            status_var.set(f"{meta['name'] or event[1]}: Already marked today!")
+        elif event[0]== "spoof":
+            status_var.set(f"Liveness failed for {event[1]} ({event[2]})")
         elif event[0]=="enrolled":
             who=event[4] or event[1]
             status_var.set(f"Enrolled {who}: {event[2]} samples")
