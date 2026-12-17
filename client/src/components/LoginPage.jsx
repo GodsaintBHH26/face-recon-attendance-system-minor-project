@@ -5,7 +5,6 @@ export default function LoginPage({ onLoginSuccess }) {
   const [isLogin, setIsLogin] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Form states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -86,7 +85,6 @@ export default function LoginPage({ onLoginSuccess }) {
   return (
     <div className="h-screen w-full flex items-center justify-center bg-gradient-to-b from-[#2DA493] to-[#9CD9B8] p-4">
       <section className="w-full max-w-[400px] h-auto bg-white p-8 rounded-xl shadow-md">
-        {/* Messages */}
         {errorMsg && (
           <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
             {errorMsg}
@@ -98,7 +96,6 @@ export default function LoginPage({ onLoginSuccess }) {
           </div>
         )}
 
-        {/* LOGIN SECTION */}
         {isLogin ? (
           <div id="LoginSection" className="block">
             <form onSubmit={handleLoginSubmit}>
@@ -106,7 +103,6 @@ export default function LoginPage({ onLoginSuccess }) {
                 Login
               </span>
 
-              {/* Email Container */}
               <div className="mb-4">
                 <input
                   type="email"
@@ -118,7 +114,6 @@ export default function LoginPage({ onLoginSuccess }) {
                 />
               </div>
 
-              {/* Password Container */}
               <div className="mb-2">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -150,7 +145,6 @@ export default function LoginPage({ onLoginSuccess }) {
                 {loading ? 'SIGNING IN...' : 'SIGN IN'}
               </button>
 
-              {/* Bottom text */}
               <p className="text-gray-600 text-center mt-6 text-[16px]">
                 Don't have an account?{' '}
                 <span
@@ -163,14 +157,12 @@ export default function LoginPage({ onLoginSuccess }) {
             </form>
           </div>
         ) : (
-          /* SIGNUP SECTION */
           <div id="SignupSection" className="block">
             <form onSubmit={handleSignupSubmit}>
               <span className="block text-green-600 text-[24px] font-bold text-center mb-6">
                 Signin
               </span>
 
-              {/* Email Container */}
               <div className="mb-2">
                 <input
                   type="email"
@@ -182,7 +174,6 @@ export default function LoginPage({ onLoginSuccess }) {
                 />
               </div>
 
-              {/* Password Container */}
               <div className="mb-2">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -194,7 +185,6 @@ export default function LoginPage({ onLoginSuccess }) {
                 />
               </div>
 
-              {/* Confirm Password */}
               <div className="mb-2">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -226,7 +216,6 @@ export default function LoginPage({ onLoginSuccess }) {
                 {loading ? 'REGISTERING...' : 'SIGN IN'}
               </button>
 
-              {/* Bottom text */}
               <p className="text-gray-600 text-center mt-6 text-[16px]">
                 Already have an account?{' '}
                 <span

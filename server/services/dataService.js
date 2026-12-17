@@ -3,7 +3,6 @@ const path = require('path');
 const { USERS_FILE, ADMINS_FILE, DATASET_DIR, ATTENDANCE_CSV, KIOSK_ATTENDANCE_CSV } = require('../config/paths');
 const db = require('../config/db');
 
-// ================= USERS =================
 async function getUsers() {
   const dbStatus = db.getStatus();
   if (dbStatus.connected) {
@@ -15,7 +14,6 @@ async function getUsers() {
     }
   }
 
-  // Fallback: local JSON file
   try {
     const data = fs.readFileSync(USERS_FILE, 'utf8');
     const users = JSON.parse(data);
@@ -75,7 +73,6 @@ async function saveUser(user) {
     }
   }
 
-  // Fallback: local JSON file
   try {
     const users = await getUsers();
     const existingIdx = users.findIndex(u => u.id === user.id || u.email === user.email);
@@ -117,7 +114,6 @@ async function updateUserRecord(id, fields) {
     }
   }
 
-  // Fallback
   const users = await getUsers();
   const idx = users.findIndex(u => String(u.id) === String(id));
   if (idx !== -1) {
@@ -138,13 +134,11 @@ async function deleteUserRecord(id) {
     }
   }
 
-  // Fallback
   const users = await getUsers();
   const filtered = users.filter(u => String(u.id) !== String(id));
   fs.writeFileSync(USERS_FILE, JSON.stringify(filtered, null, 2));
 }
 
-// ================= ADMINS =================
 async function getAdmins() {
   const dbStatus = db.getStatus();
   if (dbStatus.connected) {
@@ -182,7 +176,6 @@ async function saveAdmin(email, password) {
   } catch (err) {}
 }
 
-// ================= ATTENDANCE =================
 async function getAttendanceRecords() {
   const users = await getUsers();
   const findUser = (sidOrName) => {
@@ -231,7 +224,6 @@ async function getAttendanceRecords() {
     }
   }
 
-  // Fallback: merge Kiosk/data/attendance.csv + root attendance_report.csv
   const recordMap = new Map();
 
   if (fs.existsSync(ATTENDANCE_CSV)) {
@@ -305,7 +297,6 @@ async function appendAttendanceRecord(studentName, date, time, status = 'Present
 
   const dbStatus = db.getStatus();
 
-  // 1. PostgreSQL deduplication check
   if (dbStatus.connected) {
     try {
       const existing = await db.query(
@@ -333,7 +324,6 @@ async function appendAttendanceRecord(studentName, date, time, status = 'Present
     }
   }
 
-  // 2. CSV file deduplication
   try {
     let lines = [];
     if (fs.existsSync(ATTENDANCE_CSV)) {

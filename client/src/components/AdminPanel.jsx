@@ -101,7 +101,6 @@ export default function AdminPanel({ user, onLogout }) {
     return () => clearInterval(interval);
   }, []);
 
-  // ---------------- Add Users State & Camera ----------------
   const [addUserForm, setAddUserForm] = useState({
     name: '',
     email: '',
@@ -183,7 +182,7 @@ export default function AdminPanel({ user, onLogout }) {
         studentPhoto
       });
       if (res.success) {
-        setAddUserMsg(`✓ ${addUserForm.name} added successfully! Photo registered to AI dataset.`);
+        setAddUserMsg(`${addUserForm.name} added and registered to face database.`);
         setAddUserForm({ name: '', email: '', department: '', rollNo: '' });
         setStudentPhoto('');
         loadData();
@@ -195,7 +194,6 @@ export default function AdminPanel({ user, onLogout }) {
     }
   };
 
-  // ---------------- Edit Users State ----------------
   const [searchTerm, setSearchTerm] = useState('');
   const [editingUser, setEditingUser] = useState(null);
   const [photoUpdatingId, setPhotoUpdatingId] = useState(null);
@@ -246,7 +244,6 @@ export default function AdminPanel({ user, onLogout }) {
     }
   };
 
-  // ---------------- Take Attendance & AI Recognition ----------------
   const [attStudent, setAttStudent] = useState('');
   const [attRoll, setAttRoll] = useState('');
   const [attStatus, setAttStatus] = useState('Present');
@@ -285,6 +282,31 @@ export default function AdminPanel({ user, onLogout }) {
     setAiCameraActive(false);
   };
 
+  const recognizeImageDataUrl = async (dataUrl, emptyMsg) => {
+    setAiRecognizing(true);
+    setAiResultMsg('Running face recognition...');
+    try {
+      const res = await api.recognizeFace(dataUrl);
+      if (res.success && res.results && res.results.length > 0) {
+        const topMatch = res.results[0];
+        if (topMatch.matched) {
+          setAiResultMsg(
+            `Recognized: ${topMatch.name} (${(topMatch.similarity * 100).toFixed(1)}% match). Attendance recorded.`
+          );
+          loadData();
+        } else {
+          setAiResultMsg('Face detected, but no match found in enrolled students.');
+        }
+      } else {
+        setAiResultMsg(emptyMsg);
+      }
+    } catch (err) {
+      setAiResultMsg('Recognition error. Make sure the backend server is running.');
+    } finally {
+      setAiRecognizing(false);
+    }
+  };
+
   const captureAndRecognize = async () => {
     if (!attVideoRef.current || !attCanvasRef.current) return;
     const video = attVideoRef.current;
@@ -294,28 +316,7 @@ export default function AdminPanel({ user, onLogout }) {
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-
-    setAiRecognizing(true);
-    setAiResultMsg('Running AI face recognition on CPU...');
-
-    try {
-      const res = await api.recognizeFace(dataUrl);
-      if (res.success && res.results && res.results.length > 0) {
-        const topMatch = res.results[0];
-        if (topMatch.matched) {
-          setAiResultMsg(`✓ Recognized: ${topMatch.name} (Similarity: ${(topMatch.similarity * 100).toFixed(1)}%). Attendance recorded!`);
-          loadData();
-        } else {
-          setAiResultMsg(`⚠ Face detected, but not recognized in student dataset.`);
-        }
-      } else {
-        setAiResultMsg('No faces detected in the camera frame.');
-      }
-    } catch (err) {
-      setAiResultMsg('AI recognition service error. Ensure Python backend is running.');
-    } finally {
-      setAiRecognizing(false);
-    }
+    await recognizeImageDataUrl(dataUrl, 'No faces detected in camera frame.');
   };
 
   const attFileInputRef = useRef(null);
@@ -325,33 +326,12 @@ export default function AdminPanel({ user, onLogout }) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async (event) => {
-      const dataUrl = event.target.result;
-      setAiRecognizing(true);
-      setAiResultMsg('Running AI face recognition on uploaded image...');
-      try {
-        const res = await api.recognizeFace(dataUrl);
-        if (res.success && res.results && res.results.length > 0) {
-          const topMatch = res.results[0];
-          if (topMatch.matched) {
-            setAiResultMsg(`✓ Recognized: ${topMatch.name} (Similarity: ${(topMatch.similarity * 100).toFixed(1)}%). Attendance recorded!`);
-            loadData();
-          } else {
-            setAiResultMsg(`⚠ Face detected, but not recognized in student dataset.`);
-          }
-        } else {
-          setAiResultMsg('No faces detected in the uploaded image.');
-        }
-      } catch (err) {
-        setAiResultMsg('AI recognition service error. Ensure Python backend is running.');
-      } finally {
-        setAiRecognizing(false);
-        if (attFileInputRef.current) attFileInputRef.current.value = '';
-      }
+      await recognizeImageDataUrl(event.target.result, 'No faces detected in uploaded image.');
+      if (attFileInputRef.current) attFileInputRef.current.value = '';
     };
     reader.readAsDataURL(file);
   };
 
-  // Launch or control Desktop Python Kiosk (Kiosk/main.py)
   const launchKiosk = async (mode = 'recognize', enrollStudentId = null, autoCloseOnEnroll = false) => {
     setKioskActionMsg(
       enrollStudentId
@@ -366,13 +346,13 @@ export default function AdminPanel({ user, onLogout }) {
         autoCloseOnEnroll
       });
       if (res.success) {
-        setKioskActionMsg(`✓ ${res.message} (PID: ${res.pid})`);
+        setKioskActionMsg(`${res.message} (PID: ${res.pid})`);
       } else {
-        setKioskActionMsg(`⚠ ${res.message || 'Failed to start Kiosk'}`);
+        setKioskActionMsg(res.message || 'Failed to start Kiosk.');
       }
       loadData();
     } catch (err) {
-      setKioskActionMsg('⚠ Failed to connect to backend to start Kiosk.');
+      setKioskActionMsg('Failed to connect to backend to start Kiosk.');
     }
   };
 
@@ -382,7 +362,7 @@ export default function AdminPanel({ user, onLogout }) {
       setKioskActionMsg(res.message || 'Kiosk stopped.');
       loadData();
     } catch (err) {
-      setKioskActionMsg('⚠ Failed to stop Kiosk.');
+      setKioskActionMsg('Failed to stop Kiosk.');
     }
   };
 
@@ -407,9 +387,9 @@ export default function AdminPanel({ user, onLogout }) {
         time: attTime || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       });
       if (res.alreadyMarked) {
-        setAttMsg(`ℹ ${attStudent} was already marked for today. Record timestamp updated.`);
+        setAttMsg(`${attStudent} was already marked today. Timestamp updated.`);
       } else {
-        setAttMsg(`✓ Attendance recorded for ${attStudent} (${attStatus})`);
+        setAttMsg(`Attendance recorded for ${attStudent} (${attStatus}).`);
       }
       setAttStudent('');
       setAttRoll('');
@@ -420,7 +400,6 @@ export default function AdminPanel({ user, onLogout }) {
     }
   };
 
-  // ---------------- Report Generation ----------------
   const [reportType, setReportType] = useState('Daily Attendance');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
@@ -444,21 +423,23 @@ export default function AdminPanel({ user, onLogout }) {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-      setReportMsg('✓ Report downloaded successfully!');
+      setReportMsg('Report downloaded.');
     } catch (err) {
       setReportMsg('Failed to export report.');
     }
   };
 
-  // Cleanup cameras when leaving tabs
   useEffect(() => {
     if (currentPage !== 'add-users') stopCamera();
     if (currentPage !== 'take-attendance') stopAiCamera();
   }, [currentPage]);
 
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayAttendance = attendanceRecords.filter(rec => rec.date === todayStr);
+
   return (
     <div className="min-h-screen md:flex bg-slate-100 text-slate-800">
-      {/* Sidebar */}
       <aside className="w-full bg-slate-900 text-white md:min-h-screen md:w-64 flex flex-col justify-between">
         <div>
           <div className="flex items-center gap-3 border-b border-slate-700 px-6 py-5">
@@ -467,18 +448,18 @@ export default function AdminPanel({ user, onLogout }) {
             </div>
             <div>
               <h1 className="text-lg font-bold tracking-wide">Admin Panel</h1>
-              <p className="text-xs text-slate-400">User Management</p>
+              <p className="text-xs text-slate-400">Attendance Management</p>
             </div>
           </div>
 
           <nav className="flex gap-2 overflow-x-auto p-4 md:block md:space-y-2">
             {[
-              { id: 'dashboard', label: 'Dashboard', icon: '▦' },
-              { id: 'add-users', label: 'Add Users', icon: '＋' },
-              { id: 'edit-users', label: 'Edit Users', icon: '✎' },
-              { id: 'take-attendance', label: 'Take Attendance', icon: '📋' },
-              { id: 'attendance', label: 'Attendance Analytics', icon: '▤' },
-              { id: 'reports', label: 'Report Generation', icon: '⇩' }
+              { id: 'dashboard', label: 'Dashboard' },
+              { id: 'add-users', label: 'Add Users' },
+              { id: 'edit-users', label: 'Edit Users' },
+              { id: 'take-attendance', label: 'Take Attendance' },
+              { id: 'attendance', label: 'Attendance Analytics' },
+              { id: 'reports', label: 'Report Generation' }
             ].map(item => (
               <button
                 key={item.id}
@@ -489,7 +470,7 @@ export default function AdminPanel({ user, onLogout }) {
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <span>{item.icon}</span> {item.label}
+                {item.label}
               </button>
             ))}
           </nav>
@@ -498,7 +479,7 @@ export default function AdminPanel({ user, onLogout }) {
         <div className="border-t border-slate-700 p-5 text-xs text-slate-400 flex flex-col gap-3">
           <div>
             <p className="font-semibold text-slate-300">Admin Workspace</p>
-            <p className="mt-1">Manage users & AI attendance</p>
+            <p className="mt-1">Manage students & attendance</p>
           </div>
           <button
             onClick={onLogout}
@@ -509,9 +490,7 @@ export default function AdminPanel({ user, onLogout }) {
         </div>
       </aside>
 
-      {/* Main Content Area */}
       <main className="min-w-0 flex-1 flex flex-col">
-        {/* Header */}
         <header className="flex flex-col gap-4 border-b border-slate-200 bg-white px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <div>
             <p className="text-sm text-slate-500">
@@ -533,7 +512,6 @@ export default function AdminPanel({ user, onLogout }) {
         </header>
 
         <div className="p-5 sm:p-8 flex-1">
-          {/* ==================== 1. DASHBOARD OVERVIEW ==================== */}
           {currentPage === 'dashboard' && (
             <section className="space-y-6">
               <div className="rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 p-6 text-white shadow-sm sm:p-8">
@@ -594,14 +572,14 @@ export default function AdminPanel({ user, onLogout }) {
                       onClick={() => launchKiosk('recognize')}
                       className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 transition"
                     >
-                      ▶ Launch Live Kiosk
+                      Launch Live Kiosk
                     </button>
                   ) : (
                     <button
                       onClick={stopKiosk}
                       className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 transition"
                     >
-                      ⏹ Stop Kiosk
+                      Stop Kiosk
                     </button>
                   )}
                   <button
@@ -613,25 +591,24 @@ export default function AdminPanel({ user, onLogout }) {
                 </div>
               </div>
 
-              {/* Quick Actions */}
               <div>
                 <h3 className="text-lg font-bold">Quick Actions</h3>
                 <p className="mt-1 text-sm text-slate-500">Choose a task to get started.</p>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   {[
-                    { id: 'add-users', title: 'Add Users', desc: 'Create a new user record.', icon: '＋', color: 'bg-indigo-100 text-indigo-700' },
-                    { id: 'edit-users', title: 'Edit Users', desc: 'Find and update user details.', icon: '✎', color: 'bg-amber-100 text-amber-700' },
-                    { id: 'take-attendance', title: 'Take Attendance', desc: 'Mark attendance for today.', icon: '📋', color: 'bg-sky-100 text-sky-700' },
-                    { id: 'attendance', title: 'Attendance Analytics', desc: 'Review attendance summaries.', icon: '▤', color: 'bg-emerald-100 text-emerald-700' },
-                    { id: 'reports', title: 'Report Generation', desc: 'Prepare downloadable reports.', icon: '⇩', color: 'bg-violet-100 text-violet-700' }
+                    { id: 'add-users', title: 'Add Users', desc: 'Create a new student record.', tag: '01', color: 'bg-indigo-100 text-indigo-700' },
+                    { id: 'edit-users', title: 'Edit Users', desc: 'Find and update student details.', tag: '02', color: 'bg-amber-100 text-amber-700' },
+                    { id: 'take-attendance', title: 'Take Attendance', desc: 'Mark attendance for today.', tag: '03', color: 'bg-sky-100 text-sky-700' },
+                    { id: 'attendance', title: 'Attendance Analytics', desc: 'Review attendance summaries.', tag: '04', color: 'bg-emerald-100 text-emerald-700' },
+                    { id: 'reports', title: 'Report Generation', desc: 'Prepare downloadable reports.', tag: '05', color: 'bg-violet-100 text-violet-700' }
                   ].map(action => (
                     <button
                       key={action.id}
                       onClick={() => setCurrentPage(action.id)}
                       className="rounded-xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
                     >
-                      <span className={`flex h-11 w-11 items-center justify-center rounded-lg text-xl ${action.color}`}>
-                        {action.icon}
+                      <span className={`flex h-10 w-10 items-center justify-center rounded-lg text-sm font-bold ${action.color}`}>
+                        {action.tag}
                       </span>
                       <span className="mt-4 block font-semibold text-slate-900">{action.title}</span>
                       <span className="mt-1 block text-sm text-slate-500">{action.desc}</span>
@@ -699,7 +676,6 @@ export default function AdminPanel({ user, onLogout }) {
             </section>
           )}
 
-          {/* ==================== 2. ADD USERS ==================== */}
           {currentPage === 'add-users' && (
             <section className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
               <h3 className="text-lg font-bold">Add New User</h3>
@@ -741,11 +717,14 @@ export default function AdminPanel({ user, onLogout }) {
                     className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                   >
                     <option value="">Select department</option>
-                    <option>Computer Applications</option>
-                    <option>Civil</option>
-                    <option>Mechanical</option>
-                    <option>ECE</option>
+                    <option>MCA</option>
+                    <option>IT</option>
                     <option>CSE</option>
+                    <option>BCA</option>
+                    <option>ECE</option>
+                    <option>AIML</option>
+                    <option>CSDS</option>
+                    <option>CE</option>
                   </select>
                 </label>
 
@@ -796,14 +775,14 @@ export default function AdminPanel({ user, onLogout }) {
                             onClick={startCamera}
                             className="rounded-lg bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 transition"
                           >
-                            📷 Open Camera
+                            Open Camera
                           </button>
                           <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
                             className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 transition"
                           >
-                            📁 Upload from PC
+                            Upload from PC
                           </button>
                         </div>
                       )}
@@ -854,7 +833,6 @@ export default function AdminPanel({ user, onLogout }) {
             </section>
           )}
 
-          {/* ==================== 3. EDIT USERS ==================== */}
           {currentPage === 'edit-users' && (
             <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
               <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -907,7 +885,7 @@ export default function AdminPanel({ user, onLogout }) {
                         <td className="px-5 py-4">
                           {samples > 0 ? (
                             <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                              ✓ {samples} sample{samples > 1 ? 's' : ''}
+                              {samples} sample{samples > 1 ? 's' : ''}
                             </span>
                           ) : (
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500">
@@ -959,7 +937,6 @@ export default function AdminPanel({ user, onLogout }) {
             </section>
           )}
 
-          {/* ==================== 4. TAKE ATTENDANCE ==================== */}
           {currentPage === 'take-attendance' && (
             <section className="max-w-4xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 space-y-8">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5">
@@ -1006,14 +983,14 @@ export default function AdminPanel({ user, onLogout }) {
                     onClick={() => launchKiosk('recognize')}
                     className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition"
                   >
-                    ▶ Launch Kiosk (Recognize)
+                    Launch Kiosk (Recognize)
                   </button>
                   <button
                     type="button"
                     onClick={() => launchKiosk('detect')}
                     className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700 transition"
                   >
-                    👁 Launch Kiosk (Detect Only)
+                    Launch Kiosk (Detect Only)
                   </button>
                   {aiStatus.isRunning && (
                     <button
@@ -1021,12 +998,11 @@ export default function AdminPanel({ user, onLogout }) {
                       onClick={stopKiosk}
                       className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 transition"
                     >
-                      ⏹ Stop Kiosk (PID {aiStatus.pid})
+                      Stop Kiosk (PID {aiStatus.pid})
                     </button>
                   )}
                 </div>
 
-                {/* Live 12-Sample Kiosk Enrollment */}
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center bg-white p-3 rounded-lg border border-slate-200">
                   <input
                     type="text"
@@ -1047,7 +1023,7 @@ export default function AdminPanel({ user, onLogout }) {
                     disabled={!kioskEnrollId.trim()}
                     className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
                   >
-                    📸 Enroll Face in Kiosk (12 Samples)
+                    Enroll Face in Kiosk (12 Samples)
                   </button>
                 </div>
 
@@ -1057,15 +1033,14 @@ export default function AdminPanel({ user, onLogout }) {
                 </div>
               </div>
 
-              {/* AI Webcam Recognition Pipeline */}
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-5">
                 <div className="mb-4">
                   <h4 className="font-bold text-slate-900 flex items-center gap-2">
                     <span className="flex h-2.5 w-2.5 rounded-full bg-indigo-500"></span>
-                    Browser Camera / Photo Check (Powered by Kiosk Engine)
+                    Browser Camera / Photo Check
                   </h4>
                   <p className="text-xs text-slate-500 mt-1">
-                    Uses the same Kiosk FaceDB &amp; InsightFace ({aiStatus.model || 'buffalo_l'}) embeddings on CPU and logs directly to DB.
+                    Uses the Kiosk recognition model ({aiStatus.model || 'buffalo_l'}) on CPU and logs attendance directly to the database.
                   </p>
                 </div>
 
@@ -1097,7 +1072,7 @@ export default function AdminPanel({ user, onLogout }) {
                           onClick={startAiCamera}
                           className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 transition"
                         >
-                          📷 Start Camera
+                          Start Camera
                         </button>
                         <button
                           type="button"
@@ -1105,7 +1080,7 @@ export default function AdminPanel({ user, onLogout }) {
                           disabled={aiRecognizing}
                           className="rounded-lg bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 transition disabled:opacity-50"
                         >
-                          📁 Upload Photo to Recognize
+                          Upload Photo
                         </button>
                       </div>
                     ) : (
@@ -1210,13 +1185,7 @@ export default function AdminPanel({ user, onLogout }) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {attendanceRecords
-                        .filter(rec => {
-                          const today = new Date();
-                          const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-                          return rec.date === todayStr;
-                        })
-                        .map((rec, i) => (
+                      {todayAttendance.map((rec, i) => (
                         <tr key={i}>
                           <td className="px-4 py-3 font-medium text-slate-900 capitalize">
                             <div className="flex items-center gap-2.5">
@@ -1243,11 +1212,7 @@ export default function AdminPanel({ user, onLogout }) {
                           <td className="px-4 py-3 text-slate-500">{rec.time}</td>
                         </tr>
                       ))}
-                      {attendanceRecords.filter(rec => {
-                        const today = new Date();
-                        const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-                        return rec.date === todayStr;
-                      }).length === 0 && (
+                      {todayAttendance.length === 0 && (
                         <tr>
                           <td colSpan="5" className="px-4 py-6 text-center text-slate-400">
                             No attendance recorded for today yet.
@@ -1261,7 +1226,6 @@ export default function AdminPanel({ user, onLogout }) {
             </section>
           )}
 
-          {/* ==================== 5. ATTENDANCE ANALYTICS ==================== */}
           {currentPage === 'attendance' && (
             <section className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-3">
@@ -1319,7 +1283,6 @@ export default function AdminPanel({ user, onLogout }) {
             </section>
           )}
 
-          {/* ==================== 6. REPORT GENERATION ==================== */}
           {currentPage === 'reports' && (
             <section className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
               <h3 className="text-lg font-bold">Generate a Report</h3>

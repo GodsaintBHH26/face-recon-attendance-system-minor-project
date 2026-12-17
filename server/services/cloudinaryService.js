@@ -16,24 +16,19 @@ if (isCloudinaryConfigured) {
     api_key: process.env.CLOUDINARY_API_KEY,
     api_secret: process.env.CLOUDINARY_API_SECRET
   });
-  console.log('✓ [Cloudinary] Configured for cloud photo storage');
+  console.log('[Cloudinary] Configured');
 } else {
-  console.log('! [Cloudinary] Credentials not set in .env. Using local storage (dataset/).');
+  console.log('[Cloudinary] Credentials missing, using local dataset/ storage');
 }
 
-/**
- * Upload student photo to Cloudinary and also cache locally in dataset/
- */
 async function uploadStudentPhoto(base64DataUrl, studentName) {
   const safeName = studentName.trim().toLowerCase().replace(/\s+/g, '_');
   const localFileName = `${safeName}.jpg`;
   const localFilePath = path.join(DATASET_DIR, localFileName);
 
-  // 1. Always save a copy in local dataset/ for offline/fast InsightFace access
   const rawBase64 = base64DataUrl.replace(/^data:image\/[^;]+;base64,/i, '');
   fs.writeFileSync(localFilePath, rawBase64, 'base64');
 
-  // 2. Upload to Cloudinary if credentials are set
   if (isCloudinaryConfigured) {
     try {
       const folderName = process.env.CLOUDINARY_FOLDER || 'face_attendance_system';

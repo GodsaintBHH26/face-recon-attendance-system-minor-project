@@ -26,11 +26,9 @@ const createUser = async (req, res, next) => {
     const studentKey = (rollNo && rollNo.trim()) ? rollNo.trim() : name.trim();
 
     if (studentPhoto) {
-      // 1. Upload to Cloudinary & cache locally in dataset/
       const uploadRes = await cloudinaryService.uploadStudentPhoto(studentPhoto, name);
       photoUrl = uploadRes.photoUrl;
 
-      // 2. Enroll embedding into Kiosk FaceDB (PostgreSQL kiosk_embeddings + embeddings.npz)
       const localFilePath = path.join(DATASET_DIR, uploadRes.localFile);
       if (fs.existsSync(localFilePath)) {
         try {
@@ -39,7 +37,7 @@ const createUser = async (req, res, next) => {
             embedding = enrollRes.embedding;
           }
         } catch (err) {
-          console.error('Kiosk embedding enrollment warning:', err.message);
+          console.error('Kiosk embedding error:', err.message);
         }
       }
     }

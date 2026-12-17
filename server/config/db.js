@@ -4,8 +4,7 @@ require('dotenv').config();
 let pool = null;
 let isConnected = false;
 
-// Create pool if credentials or DATABASE_URL exist
-const connectionString = process.env.DATABASE_URL || 
+const connectionString = process.env.DATABASE_URL ||
   (process.env.PGUSER && `postgresql://${process.env.PGUSER}:${process.env.PGPASSWORD || ''}@${process.env.PGHOST || 'localhost'}:${process.env.PGPORT || 5432}/${process.env.PGDATABASE || 'attendance_db'}`);
 
 if (connectionString) {
@@ -14,7 +13,6 @@ if (connectionString) {
     connectionTimeoutMillis: 3000
   });
 } else {
-  // Default localhost pool with short timeout to detect availability
   pool = new Pool({
     user: process.env.PGUSER || 'postgres',
     host: process.env.PGHOST || 'localhost',
@@ -25,7 +23,6 @@ if (connectionString) {
   });
 }
 
-// Table initialization schema
 const initSchemaQuery = `
 CREATE TABLE IF NOT EXISTS admins (
   id SERIAL PRIMARY KEY,
@@ -73,14 +70,14 @@ async function initDB() {
   if (!pool) return false;
   try {
     const client = await pool.connect();
-    console.log('✓ [PostgreSQL] Connected successfully to database');
+    console.log('[PostgreSQL] Connected');
     await client.query(initSchemaQuery);
-    console.log('✓ [PostgreSQL] Database tables initialized (admins, users, attendance_logs)');
+    console.log('[PostgreSQL] Tables ready');
     client.release();
     isConnected = true;
     return true;
   } catch (err) {
-    console.warn(`! [PostgreSQL] Not connected (${err.message}). Using local JSON/CSV fallback storage.`);
+    console.warn(`[PostgreSQL] Unavailable (${err.message}), using local JSON/CSV fallback`);
     isConnected = false;
     return false;
   }
